@@ -3,9 +3,9 @@
 **Author:** Blaise Duncan  
 **Date:** January 18, 2026
 
-## Repository Info & Usage
+## 📂 Repository Info & Usage
 
-This repository contains the code and deliverables for the "Running an LLM" workshop. It includes scripts for benchmarking Large Language Models on the MMLU dataset and a custom implementation of a context-aware Chat Agent.
+This repository contains the code and deliverables for the "Running an LLM" workshop. It includes scripts for benchmarking Large Language Models on the MMLU dataset and a custom implementation of a context-aware Chat Agent with optional stateless operation.
 
 ### Installation
 Create and activate a virtual environment, then install dependencies from `requirements.txt`:
@@ -22,9 +22,16 @@ python llama_mmlu_eval.py --model-name "meta-llama/Llama-3.2-1B-Instruct" --verb
 ```
 
 ### Running the Chat Agent
-To start the memory-managed chat interface:
+The chat agent supports two modes of operation controlled via environment variables.
+
+**1. Context-Aware Mode (Default):**
 ```bash
 python simple_chat_agent.py
+```
+
+**2. Stateless Mode (Disabled History):**
+```bash
+DISABLE_HISTORY=true python simple_chat_agent.py
 ```
 
 ---
@@ -32,7 +39,7 @@ python simple_chat_agent.py
 # Lab Report: Running and Evaluating LLMs
 
 ## 1. Overview
-This report details the evaluation of Large Language Models (LLMs) on the MMLU benchmark using both local resources and Google Colab. It compares accuracy and timing across model sizes and details the implementation of a memory-managed Chat Agent.
+This report details the evaluation of Large Language Models (LLMs) on the MMLU benchmark using both local resources and Google Colab. It compares accuracy and timing across model sizes and details the implementation of a memory-managed Chat Agent capable of both long-context summarization and stateless operation.
 
 ## 2. Part 1: Local Evaluation (Small Models)
 The evaluation script was run locally on three small-scale models ($\leq$ 1B parameters).
@@ -66,7 +73,7 @@ There was a marked improvement in accuracy compared to the local run, with Qwen2
 ## 4. Part 3: Code Implementation
 
 ### Benchmarking with Timing
-The evaluation script was modified to capture granular timing metrics. The code below demonstrates the logic used to separate CPU overhead from GPU inference time using `torch.cuda.Event`.
+The evaluation script was modified to capture granular timing metrics using `torch.cuda.Event` to separate GPU inference from CPU overhead.
 
 ```python
 def get_model_prediction(model, tokenizer, prompt):
@@ -93,10 +100,6 @@ def get_model_prediction(model, tokenizer, prompt):
             temperature=1.0
         )
     
-    # Extract prediction (A, B, C, or D)
-    generated_text = tokenizer.decode(outputs[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
-    answer = generated_text.strip()[:1].upper()
-    
     if gpu_start_event and gpu_end_event:
         gpu_end_event.record()
         torch.cuda.synchronize()
@@ -106,7 +109,7 @@ def get_model_prediction(model, tokenizer, prompt):
 ```
 
 ### Verbose Output Logging
-To enable better analysis of model failures, I added a logging feature. The snippet below shows the logic that captures the specific question, the choices, the model's answer, and whether the result was correct or incorrect, writing it to a file.
+To enable better analysis of model failures, I added a logging feature to capture questions, model answers, and correctness.
 
 ```python
 # Write verbose output if enabled
@@ -124,10 +127,15 @@ if verbose_output and verbose_file_handle:
 ```
 
 ### Chat Agent Context Management
-To handle infinite conversation lengths, I implemented a **Summarization Strategy**. When the context window exceeds 6000 tokens, the agent condenses the "middle" of the conversation history while preserving the system prompt and the immediate recent context.
+I implemented a **Summarization Strategy** to handle contexts exceeding 6000 tokens by condensing the "middle" history while preserving the system prompt and the last 5 messages. This uses a dedicated summarization prompt to compress earlier context into a single message.
+
+Additionally, a **Stateless Mode** was added via a `DISABLE_HISTORY` flag. When enabled, only the system prompt and the current user input are sent to the model, preventing the agent from "remembering" previous turns.
 
 ```python
-SUMMARIZATION_PROMPT = "Summarize the previous provided conversation history in up to 2000 words. Capture high level objective of conversation and key details."
+SUMMARIZATION_PROMPT = (
+    "Summarize the previous provided conversation history in up to 2000 words. "
+    "Capture high level objective of conversation and key details."
+)
 SUMMARY_THRESHOLD = 6000
 
 def manage_context(chat_history):
@@ -139,7 +147,7 @@ def manage_context(chat_history):
             print("📊 Context threshold exceeded. Summarizing older history...")
             # Summarize everything between system prompt and last 5 messages
             summary_content = get_summary(chat_history[1:-5])
-            
+
             # Construct new history: [System, Summary, Recent Messages]
             new_history = [chat_history[0]]
             new_history.append({
@@ -150,3 +158,33 @@ def manage_context(chat_history):
             return new_history
     return chat_history
 ```
+
+```python
+# Logic for Stateless Mode vs Context-Aware Mode
+if DISABLE_HISTORY:
+    # Stateless: System Prompt + Current Message only
+    messages_to_send = [chat_history[0], chat_history[-1]]
+else:
+    # Context-Aware: Entire managed history (including any summaries)
+    messages_to_send = manage_context(chat_history)
+
+input_ids = tokenizer.apply_chat_template(
+    messages_to_send,
+    add_generation_prompt=True,
+    return_tensors="pt"
+).to(model.device)
+```
+
+### Conversation Comparison (Stateless vs Persistent)
+
+**Stateless Mode (DISABLE_HISTORY=true):**
+> **You:** My name is Blaise  
+> **Assistant:** Hello Blaise! It's nice to meet you.  
+> **You:** What is my name?  
+> **Assistant:** I don't have any information about your personal details... I don't retain any information about our previous conversations.
+
+**Persistent History Mode:**
+> **You:** My name is Blaise  
+> **Assistant:** Hello Blaise! It's nice to meet you.  
+> **You:** What is my name?  
+> **Assistant:** I remember! Your name is Blaise.

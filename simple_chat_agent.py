@@ -9,6 +9,7 @@ This is a minimal chat interface that demonstrates:
 No classes, no fancy features - just the essentials.
 """
 
+import os
 import torch
 from transformers import AutoTokenizer, AutoModelForCausalLM
 
@@ -21,6 +22,10 @@ MODEL_NAME = "meta-llama/Llama-3.2-1B-Instruct"
 # System prompt - This sets the chatbot's behavior and personality
 # Change this to customize how the chatbot responds
 SYSTEM_PROMPT = "You are a helpful AI assistant. Be concise and friendly."
+
+# Flag to disable conversation history (stateless mode)
+# If True, only the system prompt and the latest user input are sent to the model
+DISABLE_HISTORY = os.environ.get("DISABLE_HISTORY", "False").lower() in ('true', '1', 'yes')
 
 SUMMARIZATION_PROMPT = "Summarize the previous provided conversation history in up to 2000 words. Capture high level objective of conversation and key details."
 
@@ -55,6 +60,10 @@ model = AutoModelForCausalLM.from_pretrained(
 model.eval()  # Set to evaluation mode (no training)
 print(f"✓ Model loaded! Using device: {model.device}")
 print(f"✓ Memory usage: ~2.5 GB (FP16)\n")
+
+if DISABLE_HISTORY:
+    print("⚠️ Conversation history is DISABLED (Stateless mode)")
+    print("Each turn will only include the system prompt and the current user input.\n")
 
 # ============================================================================
 # CHAT HISTORY - This is stored as PLAIN TEXT (list of dictionaries)
@@ -186,7 +195,7 @@ def manage_context(chat_history):
                 # Truncate to 25% of original length to aggressively clear space
                 truncated_content = content[:len(content)//4] + "... [TRUNCATED]"
                 chat_history[longest_idx]["content"] = truncated_content
-    print(f"Current history length: {len(chat_history)} | Current tokens: {count_tokens(chat_history)}")
+    #print(f"Current history length: {len(chat_history)} | Current tokens: {count_tokens(chat_history)}")
     return chat_history
 
 
@@ -261,8 +270,15 @@ while True:
     #   2. Converts the formatted text into token IDs (numbers)
     
     # First, apply_chat_template formats the history and converts to tokens
+    
+    # If history is disabled, we only use the system prompt and current user message
+    if DISABLE_HISTORY:
+        messages_to_send = [chat_history[0], chat_history[-1]]
+    else:
+        messages_to_send = chat_history
+
     input_ids = tokenizer.apply_chat_template(
-        chat_history,                    # Our PLAIN TEXT history
+        messages_to_send,                # Managed chat history
         add_generation_prompt=True,      # Add prompt for assistant's response
         return_tensors="pt"              # Return as PyTorch tensor (numbers)
     ).to(model.device)
