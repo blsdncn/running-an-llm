@@ -1,16 +1,18 @@
 # Running an LLM
 
-**Author:** Blaise David Duncan  
+**Author:** Blaise Duncan  
 **Date:** January 18, 2026
 
-## 📂 Repository Info & Usage
+## Repository Info & Usage
 
 This repository contains the code and deliverables for the "Running an LLM" workshop. It includes scripts for benchmarking Large Language Models on the MMLU dataset and a custom implementation of a context-aware Chat Agent.
 
 ### Installation
-To replicate the results or run the agents, install the dependencies:
+Create and activate a virtual environment, then install dependencies from `requirements.txt`:
 ```bash
-pip install transformers torch datasets accelerate tqdm bitsandbytes matplotlib
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
 ### Running the Benchmark
@@ -91,6 +93,10 @@ def get_model_prediction(model, tokenizer, prompt):
             temperature=1.0
         )
     
+    # Extract prediction (A, B, C, or D)
+    generated_text = tokenizer.decode(outputs[0][inputs['input_ids'].shape[1]:], skip_special_tokens=True)
+    answer = generated_text.strip()[:1].upper()
+    
     if gpu_start_event and gpu_end_event:
         gpu_end_event.record()
         torch.cuda.synchronize()
@@ -113,7 +119,7 @@ if verbose_output and verbose_file_handle:
         verbose_file_handle.write(f"  {['A','B','C','D'][i]}. {choice}\n")
     verbose_file_handle.write(f"\nModel Answer: {predicted_answer}\n")
     verbose_file_handle.write(f"Correct Answer: {correct_answer}\n")
-    verbose_file_handle.write(f"Result: {'CORRECT' if is_correct else 'WRONG'}\n")
+    verbose_file_handle.write(f"Result: {'✓ CORRECT' if is_correct else '✗ WRONG'}\n")
     verbose_file_handle.flush()
 ```
 
@@ -130,7 +136,7 @@ def manage_context(chat_history):
         print("Hit summary threshold.")
         # We need: System (1) + at least 1 message to summarize + Recent (5) = 7 messages
         if len(chat_history) >= 7:
-            print("Context threshold exceeded. Summarizing older history...")
+            print("📊 Context threshold exceeded. Summarizing older history...")
             # Summarize everything between system prompt and last 5 messages
             summary_content = get_summary(chat_history[1:-5])
             

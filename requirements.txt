@@ -1,0 +1,7 @@
+torch
+transformers
+datasets
+tqdm
+matplotlib
+numpy
+bitsandbytes  # optional, required for quantization
